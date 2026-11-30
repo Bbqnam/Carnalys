@@ -31,9 +31,7 @@ export default async function Home({ searchParams }: HomeProps) {
   const localeCookie = (await cookies()).get(localeCookieName)?.value;
   const [catalog, activeSynchronization] = await Promise.all([
     getManualCatalogRevision().then((revision) => getActiveVehicleListings(search, revision)),
-    getActiveSynchronization(manualCatalogProvider).then((active) =>
-      active ?? getActiveSynchronization("blocket_unofficial"),
-    ),
+    getActiveSynchronization(manualCatalogProvider),
   ]);
 
   return (

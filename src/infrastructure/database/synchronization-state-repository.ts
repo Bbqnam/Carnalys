@@ -6,6 +6,7 @@ import type {
   VehicleSearchPartition,
 } from "@/application/ingestion/types";
 import {
+  manualCatalogCanAdvance,
   manualCatalogProvider,
   summarizeSynchronization,
   synchronizationHeartbeatTimeoutMs,
@@ -689,6 +690,7 @@ export async function getActiveSynchronization(provider: string) {
       run: {
         select: {
           phase: true,
+          startedAt: true,
           fetchedCount: true,
           pagesProcessed: true,
         },
@@ -707,6 +709,7 @@ export async function getActiveSynchronization(provider: string) {
     runId: lock.runId,
     mode: lock.mode,
     phase: lock.run.phase,
+    startedAt: lock.run.startedAt.toISOString(),
     fetchedCount: lock.run.fetchedCount,
     pagesProcessed: lock.run.pagesProcessed,
     heartbeatAt: lock.heartbeatAt.toISOString(),
@@ -716,7 +719,7 @@ export async function getActiveSynchronization(provider: string) {
 export async function getPublicSynchronizationStatus(runId: string) {
   const run = await prisma.importRun.findFirst({
     where: { id: runId, provider: { in: [manualCatalogProvider, "blocket_unofficial"] } },
-    select: { provider: true, status: true, startedAt: true, heartbeatAt: true, fetchedCount: true, createdCount: true, updatedCount: true },
+    select: { provider: true, status: true, phase: true, startedAt: true, heartbeatAt: true, pagesProcessed: true, fetchedCount: true, createdCount: true, updatedCount: true },
   });
   if (!run) return undefined;
   const status = summarizeSynchronization({
@@ -724,12 +727,18 @@ export async function getPublicSynchronizationStatus(runId: string) {
     persistent: run.provider === manualCatalogProvider,
   });
   if (status.outcome === "running" && run.provider === manualCatalogProvider) {
-    const children = await prisma.importRun.findMany({
+    const children = await prisma.importRun.aggregate({
       where: { provider: { in: Object.keys(listingSources) }, startedAt: { gte: run.startedAt } },
-      select: { fetchedCount: true },
+      _sum: { fetchedCount: true },
     });
-    return { ...status, fetchedCount: children.reduce((sum, child) => sum + child.fetchedCount, 0) };
-
+    return {
+      status: {
+        ...status,
+        fetchedCount: children._sum.fetchedCount ?? 0,
+        revision: run.pagesProcessed,
+      },
+      advanceManualQueue: manualCatalogCanAdvance(run.phase, run.heartbeatAt),
+    };
   }
   if (status.outcome === "warning" && run.provider === manualCatalogProvider) {
     const failed = await prisma.importRun.findMany({
@@ -737,16 +746,16 @@ export async function getPublicSynchronizationStatus(runId: string) {
       select: { provider: true },
       distinct: ["provider"],
     });
-    return { ...status, failedSources: failed.map(({ provider }) => provider) };
+    return { status: { ...status, failedSources: failed.map(({ provider }) => provider) } };
   }
-  return status;
+  return { status };
 }
 
 export async function getManualCatalogRevision() {
   const run = await prisma.importRun.findFirst({
-    where: { provider: manualCatalogProvider, status: { in: ["completed", "completed_with_errors"] } },
+    where: { provider: manualCatalogProvider, status: { in: ["running", "completed", "completed_with_errors"] } },
     orderBy: { startedAt: "desc" },
-    select: { id: true },
+    select: { id: true, pagesProcessed: true, status: true },
   });
-  return run?.id ?? "";
+  return run ? `${run.id}:${run.pagesProcessed}:${run.status}` : "";
 }

@@ -20,13 +20,14 @@ import {
 export interface ManualSynchronizationState {
   outcome: "idle" | "started" | "busy" | "failed";
   runId?: string;
+  startedAt?: string;
 }
 
 export async function synchronizeLatestListings(): Promise<ManualSynchronizationState> {
   let run: Awaited<ReturnType<typeof startSynchronizationRun>>;
   try {
     const active = await getActiveSynchronization(manualCatalogProvider);
-    if (active) return { outcome: "busy", runId: active.runId };
+    if (active) return { outcome: "busy", runId: active.runId, startedAt: active.startedAt };
 
     await assertManualSynchronizationNotThrottled(manualCatalogProvider);
     run = await startSynchronizationRun({
@@ -37,7 +38,7 @@ export async function synchronizeLatestListings(): Promise<ManualSynchronization
   } catch (error) {
     if (error instanceof SynchronizationAlreadyRunningError) {
       const active = await getActiveSynchronization(manualCatalogProvider);
-      return { outcome: "busy", runId: active?.runId };
+      return { outcome: "busy", runId: active?.runId, startedAt: active?.startedAt };
     }
     console.error("Kunde inte starta kataloguppdateringen.", error);
     return { outcome: "failed" };
@@ -48,13 +49,13 @@ export async function synchronizeLatestListings(): Promise<ManualSynchronization
     data: { phase: "queued:0:0:v2" },
   });
   after(async () => {
-    await continueManualCatalogUpdate(run.id);
+    if (!await continueManualCatalogUpdate(run.id)) return;
     revalidatePath("/");
     revalidateTag(catalogCountCacheTag, { expire: 0 });
     revalidateTag(marketAnalysisCacheTag, "max");
   });
 
-  return { outcome: "started", runId: run.id };
+  return { outcome: "started", runId: run.id, startedAt: run.startedAt.toISOString() };
 }
 
 export async function getSavedListings(listingIds: readonly string[]) {

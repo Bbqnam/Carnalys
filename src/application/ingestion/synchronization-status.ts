@@ -1,8 +1,14 @@
 export const manualCatalogProvider = "manual_catalog";
 export const synchronizationHeartbeatTimeoutMs = 5 * 60 * 1_000;
+export const manualCatalogLeaseMs = 180_000;
+
+export function manualCatalogCanAdvance(phase: string, heartbeatAt: Date | null, now = Date.now()) {
+  return phase.startsWith("queued:") ||
+    !heartbeatAt || heartbeatAt.getTime() < now - manualCatalogLeaseMs;
+}
 
 export type SynchronizationStatus =
-  | { outcome: "running"; fetchedCount: number }
+  | { outcome: "running"; fetchedCount: number; revision?: number }
   | { outcome: "completed" | "warning"; createdCount: number; updatedCount: number; failedSources?: string[] }
   | { outcome: "failed" };
 

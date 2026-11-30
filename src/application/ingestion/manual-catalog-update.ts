@@ -7,14 +7,16 @@ import { HedinImporter } from "@/infrastructure/marketplaces/hedin/importer";
 import { AutoheroImporter } from "@/infrastructure/marketplaces/autohero/importer";
 import { SynchronizationAlreadyRunningError } from "@/infrastructure/database/synchronization-state-repository";
 import { refreshBatchDerivedData, synchronizeMarketplace } from "./synchronize-marketplace";
-import { manualCatalogProvider, manualCatalogQueueState } from "./synchronization-status";
+import { manualCatalogCanAdvance, manualCatalogLeaseMs, manualCatalogProvider, manualCatalogQueueState } from "./synchronization-status";
 
-// Each invocation saves one source page. Polling continues the persisted queue.
+const manualSyncSliceMs = 25_000;
+
+// Each invocation saves a bounded slice. Polling continues the persisted queue.
 export async function continueManualCatalogUpdate(runId: string) {
   const parent = await prisma.importRun.findFirst({
     where: { id: runId, provider: manualCatalogProvider, status: "running" },
   });
-  if (!parent) return;
+  if (!parent || !manualCatalogCanAdvance(parent.phase, parent.heartbeatAt)) return false;
   const importers = [
     new BlocketUnofficialImporter(undefined, existingListingDetailPayloads),
     new BytbilImporter(undefined, existingListingPayloads),
@@ -41,31 +43,40 @@ export async function continueManualCatalogUpdate(runId: string) {
       id: runId, status: "running", phase: parent.phase,
       OR: [
         { phase: { startsWith: "queued:" } },
-        { heartbeatAt: { lt: new Date(now.getTime() - 180_000) } },
+        { heartbeatAt: null },
+        { heartbeatAt: { lt: new Date(now.getTime() - manualCatalogLeaseMs) } },
       ],
     },
     data: { phase: workingPhase, heartbeatAt: now },
   });
-  if (!claimed.count) return;
+  if (!claimed.count) return false;
 
   let sourceFinished = false;
   let createdCount = 0;
   let updatedCount = 0;
   let failedCount = 0;
+  let savedListings = false;
   try {
     const result = await synchronizeMarketplace(importers[index], {
       mode: "incremental",
       incrementalCatchUp: true,
-      incrementalSinglePage: true,
+      incrementalSliceEndsAt: now.getTime() + manualSyncSliceMs,
       incrementalLookbackHours: 30,
       analysisRefreshLimit: 250,
       deferDerivedData: true,
     });
-    try {
-      await refreshStoredListingAnalyses(result.changedListingIds, 250);
-    } catch (error) {
-      failedCount++;
-      console.error("Catalogue analysis refresh failed", error);
+    savedListings = result.changedListingIds.length > 0;
+    if (savedListings) {
+      await prisma.importRun.updateMany({
+        where: { id: runId, phase: workingPhase, heartbeatAt: now },
+        data: { pagesProcessed: { increment: 1 } },
+      });
+      try {
+        await refreshStoredListingAnalyses(result.changedListingIds, 250);
+      } catch (error) {
+        failedCount++;
+        console.error("Catalogue analysis refresh failed", error);
+      }
     }
     if (result.status !== "interrupted") {
       // A resumed older job must be followed by a fresh head scan for this click.
@@ -89,7 +100,7 @@ export async function continueManualCatalogUpdate(runId: string) {
     nextIndex = (nextIndex + 1) % importers.length;
   }
   if (finished && await refreshBatchDerivedData([])) failedCount++;
-  await prisma.$transaction(async (transaction) => {
+  return prisma.$transaction(async (transaction) => {
     const updated = await transaction.importRun.updateMany({
       where: { id: runId, phase: workingPhase, heartbeatAt: now },
       data: {
@@ -106,7 +117,7 @@ export async function continueManualCatalogUpdate(runId: string) {
       },
     });
     // A later invocation can reclaim a timed out lease. Its state takes priority.
-    if (!updated.count) return;
+    if (!updated.count) return false;
     if (finished) {
       await transaction.synchronizationLock.deleteMany({
         where: { provider: manualCatalogProvider, runId },
@@ -117,5 +128,6 @@ export async function continueManualCatalogUpdate(runId: string) {
         data: { heartbeatAt: new Date() },
       });
     }
+    return savedListings || finished;
   });
 }

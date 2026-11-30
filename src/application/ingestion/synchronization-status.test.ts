@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { manualCatalogQueueState, summarizeSynchronization, synchronizationHeartbeatTimeoutMs } from "./synchronization-status";
+import { manualCatalogCanAdvance, manualCatalogLeaseMs, manualCatalogQueueState, summarizeSynchronization, synchronizationHeartbeatTimeoutMs } from "./synchronization-status";
 
 const now = Date.UTC(2026, 10, 11, 8);
 const run = {
@@ -33,6 +33,13 @@ test("a saved manual queue remains pending across a browser reconnection", () =>
   const later = now + synchronizationHeartbeatTimeoutMs + 60_000;
   assert.equal(summarizeSynchronization({ ...run, persistent: true }, later).outcome, "running");
   assert.equal(summarizeSynchronization({ ...run, persistent: true, status: "failed" }, later).outcome, "failed");
+});
+
+test("status polling advances queued work and reclaims expired workers", () => {
+  assert.equal(manualCatalogCanAdvance("queued:0:0:v2", new Date(now), now), true);
+  assert.equal(manualCatalogCanAdvance("working:0:0:v2", new Date(now), now), false);
+  assert.equal(manualCatalogCanAdvance("working:0:0:v2", new Date(now - manualCatalogLeaseMs - 1), now), true);
+  assert.equal(manualCatalogCanAdvance("working:0:0:v2", null, now), true);
 });
 
 test("an existing five-source queue migrates without losing unfinished providers", () => {

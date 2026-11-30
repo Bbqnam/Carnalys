@@ -41,7 +41,7 @@ export interface SynchronizationOptions {
   incrementalLookbackHours?: number;
   incrementalMaximumPages?: number;
   incrementalCatchUp?: boolean;
-  incrementalSinglePage?: boolean;
+  incrementalSliceEndsAt?: number;
   incrementalKnownPageThreshold?: number;
   analysisRefreshLimit?: number;
   onProgress?: (message: string) => void;
@@ -301,7 +301,7 @@ async function runIncrementalSynchronization(
       `Sida ${pageNumber}/${Math.min(page.lastPage, maximumPages)}: ${writeResult.createdCount} nya, ${writeResult.updatedCount} ändrade, ${writeResult.unchangedCount} oförändrade.`,
     );
 
-    if (consecutiveKnownOldPages >= (options.incrementalSinglePage ? 1 : knownPageThreshold)) {
+    if (consecutiveKnownOldPages >= (options.incrementalSliceEndsAt ? 1 : knownPageThreshold)) {
       stopReason = catchUp ? "covered_previous_sync" : "known_lookback_boundary";
       break;
     }
@@ -313,7 +313,7 @@ async function runIncrementalSynchronization(
       stopReason = "source_exhausted";
       break;
     }
-    if (options.incrementalSinglePage) {
+    if (options.incrementalSliceEndsAt && Date.now() >= options.incrementalSliceEndsAt) {
       await interruptSynchronizationRun(run, "Continue from the next saved page.");
       return { changedListingIds } satisfies IncrementalRunResult;
     }
@@ -393,7 +393,7 @@ async function runReconciliation(
           `Delade överfull partition ${activeCheckpoint.sequence} (${page.totalMatches.toLocaleString("sv-SE")} träffar).`,
         );
         activeCheckpoint = undefined;
-        if (options.incrementalSinglePage) {
+        if (options.incrementalSliceEndsAt && Date.now() >= options.incrementalSliceEndsAt) {
           await interruptSynchronizationRun(run, "Continue the saved search partitions.");
           return { changedListingIds };
         }
@@ -455,7 +455,8 @@ async function runReconciliation(
         `Partition ${activeCheckpoint.sequence}, sida ${page.currentPage}/${page.lastPage}: ${writeResult.createdCount} nya, ${writeResult.updatedCount} ändrade, ${writeResult.unchangedCount} oförändrade.`,
       );
       activeCheckpoint = undefined;
-      if (options.incrementalSinglePage && await nextReconciliationCheckpoint(run.id)) {
+      if (options.incrementalSliceEndsAt && Date.now() >= options.incrementalSliceEndsAt &&
+          await nextReconciliationCheckpoint(run.id)) {
         await interruptSynchronizationRun(run, "Continue the saved search partitions.");
         return { changedListingIds };
       }
