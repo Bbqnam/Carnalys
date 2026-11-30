@@ -14,9 +14,6 @@ name: Nightly market sync
 #   BLOCKET_UNOFFICIAL_API_URL   defaults to https://blocket-api.se
 
 on:
-  push:
-    branches: [main]
-    paths: [.github/workflows/nightly.yml]
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
