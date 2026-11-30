@@ -123,6 +123,7 @@ export interface MarketplaceImporter {
   readonly source: MarketplaceSourceDefinition;
   readonly provider: string;
   readonly scope: string;
+  readonly checkpointScope?: string;
   readonly maximumResultsPerPartition: number;
   discoverCurrentMaximumPrice(
     onFailure: (failure: MarketplaceRequestFailure) => Promise<void>,

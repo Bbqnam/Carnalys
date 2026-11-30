@@ -505,6 +505,7 @@ export async function synchronizeMarketplace(
   const run = await startSynchronizationRun({
     provider: importer.provider,
     sourceScope: importer.scope,
+    checkpointScope: importer.checkpointScope,
     mode,
     resumeOnly: options.resumeOnly,
     resumeIncremental: options.incrementalCatchUp,

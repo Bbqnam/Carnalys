@@ -21,7 +21,13 @@ export interface BlocketListingAvailability {
   via: "api" | "page";
 }
 
-const defaultBaseUrl = "https://blocket-api.se";
+const blocketBaseUrl = "https://www.blocket.se";
+const retiredProxyOrigin = "https://blocket-api.se";
+
+function configuredProxyUrl() {
+  const url = process.env.BLOCKET_UNOFFICIAL_API_URL?.trim().replace(/\/$/, "");
+  return url && url !== retiredProxyOrigin ? url : undefined;
+}
 
 export type BlocketSortOrder =
   | "PUBLISHED_ASC"
@@ -55,7 +61,7 @@ export class BlocketUnofficialClient {
   private readonly fetchImpl: typeof fetch;
 
   constructor(
-    private readonly baseUrl = process.env.BLOCKET_UNOFFICIAL_API_URL ?? defaultBaseUrl,
+    private readonly proxyUrl: string | null | undefined = configuredProxyUrl(),
     fetchImpl?: typeof fetch,
   ) {
     // Bound so a bare global `fetch` keeps its receiver, and so tests can
@@ -63,8 +69,12 @@ export class BlocketUnofficialClient {
     this.fetchImpl = fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   }
 
+  get usesPublicSearch() {
+    return !this.proxyUrl;
+  }
+
   private async fetchJson(path: string) {
-    const response = await this.fetchImpl(new URL(path, this.baseUrl), {
+    const response = await this.fetchImpl(new URL(path, this.proxyUrl ?? blocketBaseUrl), {
       headers: {
         Accept: "application/json",
         "User-Agent": "CarnalysDevelopmentImporter/1.0",
@@ -99,20 +109,23 @@ export class BlocketUnofficialClient {
   }: BlocketCarSearchParameters) {
     const params = new URLSearchParams({
       page: page.toString(),
-      sort_order: sortOrder,
     });
-    if (query?.trim()) params.set("query", query.trim());
+    params.set(this.usesPublicSearch ? "sort" : "sort_order", sortOrder);
+    if (query?.trim()) params.set(this.usesPublicSearch ? "q" : "query", query.trim());
     if (yearFrom !== undefined) params.set("year_from", yearFrom.toString());
     if (yearTo !== undefined) params.set("year_to", yearTo.toString());
     if (priceFrom !== undefined) params.set("price_from", priceFrom.toString());
     if (priceTo !== undefined) params.set("price_to", priceTo.toString());
     if (mileageFrom !== undefined) params.set("milage_from", mileageFrom.toString());
     if (mileageTo !== undefined) params.set("milage_to", mileageTo.toString());
-    return this.fetchJson(`/v1/search/car?${params}`);
+    const path = this.usesPublicSearch
+      ? "/mobility/search/api/search/SEARCH_ID_CAR_USED"
+      : "/v1/search/car";
+    return this.fetchJson(`${path}?${params}`);
   }
 
   getCar(id: string) {
-    return this.fetchJson(`/v1/ad/car?id=${encodeURIComponent(id)}`);
+    if (this.proxyUrl) return this.fetchJson(`/v1/ad/car?id=${encodeURIComponent(id)}`);
   }
 
   // The unofficial API's detail endpoint omits the "Specifikationer" block
@@ -133,11 +146,15 @@ export class BlocketUnofficialClient {
   async inspectCarAvailability(
     id: string,
   ): Promise<BlocketAvailabilityVerdict & { status: number | null }> {
+    if (!this.proxyUrl) {
+      const page = await this.fetchListingPage(`${blocketBaseUrl}/mobility/item/${encodeURIComponent(id)}`);
+      return { ...classifyBlocketListingPage(page.status, page.html, page.transportFailed), status: page.status };
+    }
     let status: number | null = null;
     let bodyText: string | null = null;
     try {
       const response = await this.fetchImpl(
-        new URL(`/v1/ad/car?id=${encodeURIComponent(id)}`, this.baseUrl),
+        new URL(`/v1/ad/car?id=${encodeURIComponent(id)}`, this.proxyUrl),
         {
           headers: {
             Accept: "application/json",
@@ -176,8 +193,8 @@ export class BlocketUnofficialClient {
     listingUrl: string;
     onActivePage?: (html: string) => void;
   }): Promise<BlocketListingAvailability> {
-    const api = await this.inspectCarAvailability(input.externalId);
-    if (api.availability === "missing") {
+    const api = this.proxyUrl ? await this.inspectCarAvailability(input.externalId) : undefined;
+    if (api?.availability === "missing") {
       // A real 404/410 (status or upstream-in-body) is a hard purge; explicit
       // "removed/withdrawn" wording without a code stays "unknown".
       const hard404 =
@@ -203,13 +220,13 @@ export class BlocketUnofficialClient {
       return { availability: "active", missingKind: null, reason: verdict.reason, via: "page" };
     }
     // Page inconclusive — defer to the proxy.
-    if (api.availability === "active") {
+    if (api?.availability === "active") {
       return { availability: "active", missingKind: null, reason: api.reason, via: "api" };
     }
     return {
       availability: "inconclusive",
       missingKind: null,
-      reason: `${api.reason} / ${verdict.reason}`,
+      reason: api ? `${api.reason} / ${verdict.reason}` : verdict.reason,
       via: "page",
     };
   }

@@ -21,7 +21,7 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       DIRECT_URL: ${{ secrets.DIRECT_URL }}
       BLOCKET_INCREMENTAL_LOOKBACK_HOURS: "30"
-      BLOCKET_UNOFFICIAL_API_URL: ${{ secrets.BLOCKET_UNOFFICIAL_API_URL || 'https://blocket-api.se' }}
+      BLOCKET_UNOFFICIAL_API_URL: ${{ secrets.BLOCKET_UNOFFICIAL_API_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

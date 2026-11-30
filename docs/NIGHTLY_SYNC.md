@@ -27,7 +27,7 @@ The 06:00 / 07:00 UTC report cron on Vercel then serves / emails the result.
 1. Repository → Settings → Secrets and variables → Actions → New repository secret:
    - `DATABASE_URL` — pooled Postgres connection string (Neon)
    - `DIRECT_URL` — direct (unpooled) connection string
-   - `BLOCKET_UNOFFICIAL_API_URL` — optional, defaults to `https://blocket-api.se`
+   - `BLOCKET_UNOFFICIAL_API_URL` — optional proxy override for the public Blocket search
 2. Actions tab → **Nightly market sync** → *Run workflow* to test it once.
 3. Watch the run. The poll step prints a full breakdown (checked / active /
    inconclusive / missing, split by purged vs deactivated, sample age).

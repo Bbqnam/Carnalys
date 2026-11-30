@@ -65,6 +65,7 @@ export class BlocketUnofficialImporter implements MarketplaceImporter {
   readonly source = listingSources.blocket_unofficial;
   readonly provider = "blocket_unofficial";
   readonly scope: string;
+  readonly checkpointScope?: string;
   readonly maximumResultsPerPartition = 2_450;
   private lastRequestAt = 0;
   private readonly detailLaneLastRequestAt = new Array<number>(detailFetchConcurrency).fill(0);
@@ -84,6 +85,8 @@ export class BlocketUnofficialImporter implements MarketplaceImporter {
   ) {
     this.query = process.env.BLOCKET_IMPORT_QUERY?.trim() ?? "";
     this.scope = this.query || "all-cars";
+    // The public feed uses 50 results per page. Resume only its own page cursors.
+    if (this.client.usesPublicSearch) this.checkpointScope = `public-search:${this.scope}`;
   }
 
   private async throttle() {
@@ -137,7 +140,7 @@ export class BlocketUnofficialImporter implements MarketplaceImporter {
     document: Pick<BlocketSearchDocument, "id" | "canonicalUrl" | "imageUrls">,
     laneIndex: number,
   ) {
-    for (let attempt = 1; attempt <= maximumDetailAttempts; attempt += 1) {
+    for (let attempt = 1; !this.client.usesPublicSearch && attempt <= maximumDetailAttempts; attempt += 1) {
       await this.paceLane(laneIndex);
       try {
         const payload = await this.client.getCar(document.id);
@@ -179,7 +182,7 @@ export class BlocketUnofficialImporter implements MarketplaceImporter {
       }
     }
 
-    // Recover seller text, specifications and photos even if the detail API fails.
+    // The original ad also supplies details when a proxy is unavailable or unconfigured.
     const page = await this.fetchListingPage(document, laneIndex);
     if (page && (page.description || page.imageUrls.length > 0 || Object.keys(page.specifications).length > 0)) {
       return {

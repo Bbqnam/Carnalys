@@ -147,12 +147,14 @@ export async function assertManualSynchronizationNotThrottled(provider: string) 
 export async function startSynchronizationRun({
   provider,
   sourceScope,
+  checkpointScope,
   mode,
   resumeOnly = false,
   resumeIncremental = false,
 }: {
   provider: string;
   sourceScope: string;
+  checkpointScope?: string;
   mode: SynchronizationMode;
   resumeOnly?: boolean;
   resumeIncremental?: boolean;
@@ -168,7 +170,7 @@ export async function startSynchronizationRun({
         ? await transaction.importRun.findFirst({
             where: {
               provider,
-              sourceScope,
+              sourceScope: checkpointScope ?? sourceScope,
               mode,
               status: { in: ["interrupted", "failed"] },
               checkpoints: { some: {} },
@@ -180,6 +182,9 @@ export async function startSynchronizationRun({
               where: {
                 provider, mode: "incremental",
                 status: { in: ["interrupted", "failed"] },
+                ...(checkpointScope && {
+                  sourceScope: { startsWith: `${checkpointScope}:cutoff=` },
+                }),
                 OR: [
                   { stopReason: { in: ["stop_requested", "stale_heartbeat"] } },
                   { checkpoints: { some: {} } },
@@ -210,7 +215,7 @@ export async function startSynchronizationRun({
           data: {
             id: randomUUID(),
             provider,
-            sourceScope,
+            sourceScope: checkpointScope ?? sourceScope,
             mode,
             phase: "starting",
             status: "running",

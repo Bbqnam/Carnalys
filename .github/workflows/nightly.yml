@@ -11,7 +11,7 @@ name: Nightly market sync
 #   DATABASE_URL   pooled Postgres connection string (Neon)
 #   DIRECT_URL     direct (unpooled) Postgres connection string
 # Optional:
-#   BLOCKET_UNOFFICIAL_API_URL   defaults to https://blocket-api.se
+#   BLOCKET_UNOFFICIAL_API_URL   override for the public Blocket search
 
 on:
   schedule:
@@ -34,7 +34,7 @@ jobs:
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       DIRECT_URL: ${{ secrets.DIRECT_URL }}
-      BLOCKET_UNOFFICIAL_API_URL: ${{ secrets.BLOCKET_UNOFFICIAL_API_URL || 'https://blocket-api.se' }}
+      BLOCKET_UNOFFICIAL_API_URL: ${{ secrets.BLOCKET_UNOFFICIAL_API_URL }}
       BLOCKET_INCREMENTAL_LOOKBACK_HOURS: "30"
       BLOCKET_POLL_LIMIT: ${{ github.event.inputs.poll_limit || '12000' }}
       BLOCKET_POLL_CONCURRENCY: "15"
