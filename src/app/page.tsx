@@ -7,8 +7,7 @@ import {
   type SearchParameters,
 } from "@/features/search/search-state";
 import { getActiveVehicleListings } from "@/infrastructure/database/vehicle-listing-repository";
-import { manualCatalogProvider } from "@/application/ingestion/synchronization-status";
-import { getActiveSynchronization, getManualCatalogRevision } from "@/infrastructure/database/synchronization-state-repository";
+import { getManualCatalogRevision } from "@/infrastructure/database/synchronization-state-repository";
 import { getCurrentUser } from "@/features/auth/session";
 
 interface HomeProps {
@@ -29,10 +28,9 @@ export default async function Home({ searchParams }: HomeProps) {
   const user = await getCurrentUser();
   if (!user?.isAdmin) search.filters.licensePlate = "";
   const localeCookie = (await cookies()).get(localeCookieName)?.value;
-  const [catalog, activeSynchronization] = await Promise.all([
-    getManualCatalogRevision().then((revision) => getActiveVehicleListings(search, revision)),
-    getActiveSynchronization(manualCatalogProvider),
-  ]);
+  // Polling a manual run advances its queue. Only attach after an explicit click.
+  const revision = await getManualCatalogRevision();
+  const catalog = await getActiveVehicleListings(search, revision);
 
   return (
     <SearchExperience
@@ -43,7 +41,6 @@ export default async function Home({ searchParams }: HomeProps) {
       lastSynchronizedAt={catalog.lastSynchronizedAt}
       listings={catalog.listings}
       pagination={catalog.pagination}
-      activeSynchronization={activeSynchronization}
     />
   );
 }
