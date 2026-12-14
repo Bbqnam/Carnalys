@@ -81,26 +81,26 @@ export function formatExactListingDate(value: string, locale: Locale) {
   return `${day} ${MONTH_ABBREVIATIONS[locale][monthIndex]} ${year} ${hour}:${minute}`;
 }
 
-export function formatRelativeListingDate(value: string, locale: Locale) {
+export function formatRelativeListingDate(value: string, locale: Locale, compact = false) {
   const elapsedSeconds = Math.max(
     0,
     Math.floor((Date.now() - Date.parse(value)) / 1_000),
   );
-  const suffix = locale === "en" ? "ago" : "sedan";
+  const suffix = compact ? "" : locale === "en" ? " ago" : " sedan";
 
-  if (elapsedSeconds < 60) return `${elapsedSeconds}s ${suffix}`;
+  if (elapsedSeconds < 60) return `${elapsedSeconds}s${suffix}`;
 
   const elapsedMinutes = Math.floor(elapsedSeconds / 60);
-  if (elapsedMinutes < 60) return `${elapsedMinutes}m ${suffix}`;
+  if (elapsedMinutes < 60) return `${elapsedMinutes}m${suffix}`;
 
   const elapsedHours = Math.floor(elapsedMinutes / 60);
-  if (elapsedHours < 24) return `${elapsedHours}h ${suffix}`;
+  if (elapsedHours < 24) return `${elapsedHours}h${suffix}`;
 
   const elapsedDays = Math.floor(elapsedHours / 24);
-  if (elapsedDays < 7) return `${elapsedDays}d ${suffix}`;
+  if (elapsedDays < 7) return `${elapsedDays}d${suffix}`;
 
   const elapsedWeeks = Math.floor(elapsedDays / 7);
-  return `${elapsedWeeks}${locale === "en" ? "w" : "v"} ${suffix}`;
+  return `${elapsedWeeks}${locale === "en" ? "w" : "v"}${suffix}`;
 }
 
 export function formatListingPublication(

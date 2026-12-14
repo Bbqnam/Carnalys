@@ -1,22 +1,20 @@
-import { uiCopy, type Locale } from "./copy";
-import { formatListingPublication } from "./format";
+import type { Locale } from "./copy";
+import { formatRelativeListingDate } from "./format";
 
 interface ListingPublicationProps {
   publishedAt?: string;
-  provider: string;
+  firstSeenAt?: string;
+  provider?: string;
   locale: Locale;
 }
 
-export function ListingPublication({ publishedAt, provider, locale }: ListingPublicationProps) {
-  const copy = uiCopy[locale].card;
-  const publication = formatListingPublication(publishedAt, provider, locale);
+export function ListingPublication({ publishedAt, firstSeenAt, locale }: ListingPublicationProps) {
+  const dateTime = publishedAt && Number.isFinite(Date.parse(publishedAt)) ? publishedAt : firstSeenAt;
+  if (!dateTime || !Number.isFinite(Date.parse(dateTime))) return null;
 
-  if (!publication) return <span>{copy.postingTimeUnavailable}</span>;
-
-  const { dateTime, age, estimatedRenewal } = publication;
   return (
     <time dateTime={dateTime} suppressHydrationWarning>
-      {estimatedRenewal ? `${copy.estimatedRenewal} · ${age}` : age}
+      {formatRelativeListingDate(dateTime, locale, true)}
     </time>
   );
 }

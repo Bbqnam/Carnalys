@@ -252,7 +252,7 @@ export function VehicleCard({
             <span>
               <ListingPublication
                 publishedAt={listing.publishedAt}
-                provider={listing.source.provider}
+                firstSeenAt={listing.source.firstSeenAt}
                 locale={locale}
               />
               {priceReduction > 0 ? (
