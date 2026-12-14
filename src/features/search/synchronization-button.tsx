@@ -52,14 +52,15 @@ interface SynchronizationButtonProps {
 export function SynchronizationButton(props: SynchronizationButtonProps) {
   const [attempt, setAttempt] = useState(0);
   const reset = useCallback(() => setAttempt((value) => value + 1), []);
-  return <UpdateAttempt key={attempt} {...props} onTimeout={reset} />;
+  return <UpdateAttempt key={attempt} timedOut={attempt > 0} {...props} onTimeout={reset} />;
 }
 
 function UpdateAttempt({
   onTimeout,
+  timedOut,
   activeSynchronization,
   locale,
-}: SynchronizationButtonProps & { onTimeout: () => void }) {
+}: SynchronizationButtonProps & { onTimeout: () => void; timedOut: boolean }) {
   const [state, formAction, pending] = useActionState(
     synchronizeLatestListings,
     initialState,
@@ -76,16 +77,14 @@ function UpdateAttempt({
   const useActionRun = state.runId && (!activeSynchronization ||
     (state.startedAt ?? "") >= activeSynchronization.startedAt);
   const runId = useActionRun ? state.runId : activeSynchronization?.runId;
-  const startedAt = useActionRun ? state.startedAt : activeSynchronization?.startedAt;
   const isBusy = Boolean(runId && finishedUpdate?.runId !== runId);
   const isBackground = isBusy && backgroundRunId === runId;
 
   useEffect(() => {
     if (!runId || !isBusy) return;
-    const elapsed = startedAt ? Date.now() - Date.parse(startedAt) : 0;
-    const timer = setTimeout(() => setBackgroundRunId(runId), Math.max(0, foregroundMilliseconds - elapsed));
+    const timer = setTimeout(() => setBackgroundRunId(runId), foregroundMilliseconds);
     return () => clearTimeout(timer);
-  }, [runId, isBusy, startedAt]);
+  }, [runId, isBusy]);
 
   useEffect(() => {
     if (!runId || !isBusy || pending) return;
@@ -171,16 +170,28 @@ function UpdateAttempt({
   }, [runId, isBusy, pending, router]);
 
   const english = locale === "en";
-  const label = pending
-    ? english ? "Updating…" : "Uppdaterar…"
-    : isBackground
-      ? english ? "Update listings" : "Uppdatera annonser"
-      : isBusy
-        ? english ? "Update running" : "Uppdatering körs"
-        : english ? "Update listings" : "Uppdatera annonser";
-
   const status = !pending && finishedUpdate?.runId === runId ? finishedUpdate?.status : undefined;
-  const actionMessage =
+  const timeoutExpired = timedOut && state.outcome === "idle";
+  const label = (() => {
+    if (pending) return english ? "Starting…" : "Startar…";
+    if (isBusy) {
+      if (isBackground) return english ? "Still updating" : "Uppdatering pågår";
+      return english ? "Checking ads…" : "Söker annonser…";
+    }
+    if (status?.outcome === "completed") {
+      const { createdCount, updatedCount } = status;
+      return english ? `${createdCount} new · ${updatedCount} updated` : `${createdCount} nya · ${updatedCount} uppdaterade`;
+    }
+    if (status?.outcome === "warning") return english ? "Partial update" : "Delvis uppdaterat";
+    if (status?.outcome === "paused") return english ? "Paused · Retry" : "Pausad · Försök igen";
+    if (timeoutExpired || status?.outcome === "unavailable") return english ? "No response · Retry" : "Inget svar · Försök igen";
+    if (status?.outcome === "failed" || state.outcome === "failed") return english ? "Failed · Retry" : "Fel · Försök igen";
+    if (state.outcome === "busy") return english ? "Updated recently" : "Nyligen uppdaterad";
+    return english ? "Update listings" : "Uppdatera annonser";
+  })();
+  const actionMessage = timeoutExpired
+    ? english ? "No response from the server. Try again." : "Inget svar från servern. Försök igen."
+    :
     status?.outcome === "completed"
       ? english
         ? `Done. ${status.createdCount} new and ${status.updatedCount} updated.`
@@ -190,13 +201,13 @@ function UpdateAttempt({
           ? `Update incomplete. Sources requiring attention: ${status.failedSources?.join(", ") || "see source status"}.`
           : `Uppdateringen är ofullständig. Källor som behöver åtgärdas: ${status.failedSources?.join(", ") || "se källstatus"}.`
         : status?.outcome === "unavailable"
-          ? english ? "Could not check progress. Tap Update to reconnect." : "Kunde inte kontrollera status. Tryck på Uppdatera för att återansluta."
+          ? english ? "Could not check progress. Try again." : "Kunde inte kontrollera status. Försök igen."
           : status?.outcome === "paused"
-            ? english ? "No recent progress. Tap Update to continue from the saved point." : "Inga nya framsteg. Tryck på Uppdatera för att fortsätta där synken pausades."
+            ? english ? "No recent progress. Try again." : "Inga nya framsteg. Försök igen."
             : status?.outcome === "failed" || state.outcome === "failed"
             ? english ? "The update failed. Try again." : "Uppdateringen misslyckades. Försök igen."
             : isBackground
-              ? undefined
+              ? english ? "Still checking ads. Click to start a fresh update." : "Sökningen pågår. Klicka för att starta en ny uppdatering."
               : isBusy
                 ? english ? "Checking for new listings…" : "Söker efter nya annonser…"
               : state.outcome === "busy"
@@ -206,7 +217,7 @@ function UpdateAttempt({
   const fetchedCount = progress?.runId === runId
     ? progress?.fetchedCount
     : activeSynchronization?.fetchedCount;
-  const progressLabel = isBusy && !isBackground && fetchedCount
+  const progressLabel = isBusy && !pending && fetchedCount
     ? fetchedCount.toLocaleString(english ? "en-SE" : "sv-SE")
     : undefined;
 
@@ -223,21 +234,18 @@ function UpdateAttempt({
             actionMessage && !pending ? "synchronization-status" : undefined
           }
           aria-label={label}
+          title={english ? "Update listings" : "Uppdatera annonser"}
           className="flex h-11 items-center gap-2 rounded-xl border border-border bg-surface-muted px-3.5 text-sm font-semibold text-accent-strong shadow-sm transition hover:border-border-strong hover:bg-surface hover:shadow-md active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-65"
           disabled={pending || (isBusy && !isBackground)}
           type="submit"
         >
-          <RefreshIcon className={`size-4 ${pending || (isBusy && !isBackground) ? "animate-spin" : ""}`} />
-          {/* The label used to disappear below xl, leaving a bare circle in a row
-              where the sort and page-size controls beside it stay labelled — the
-              one control whose purpose could not be guessed from its shape. It
-              keeps its words down to sm and only drops them where the row is
-              genuinely out of room. */}
-          <span className="hidden sm:inline">{label}</span>
-          <span className="sm:hidden" aria-hidden="true">
-            {pending ? "…" : ""}
+          <RefreshIcon className={`size-4 ${pending || isBusy ? "animate-spin" : ""}`} />
+          <span aria-live="polite" className="hidden sm:inline">
+            {label}
           </span>
-          <span className="sr-only sm:hidden">{label}</span>
+          <span className="sm:hidden text-xs" aria-live="polite">
+            {pending || isBusy ? "…" : status?.outcome === "completed" ? `+${status.createdCount} / ↻${status.updatedCount}` : status || timeoutExpired || state.outcome !== "idle" ? "!" : ""}
+          </span>
         </button>
       </form>
       {actionMessage && !pending ? (
