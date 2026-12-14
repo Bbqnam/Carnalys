@@ -14,7 +14,7 @@ export function ListingPublication({ publishedAt, firstSeenAt, locale }: Listing
 
   return (
     <time dateTime={dateTime} suppressHydrationWarning>
-      {formatRelativeListingDate(dateTime, locale, true)}
+      {formatRelativeListingDate(dateTime, locale)}
     </time>
   );
 }
