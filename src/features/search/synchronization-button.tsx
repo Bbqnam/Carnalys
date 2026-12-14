@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useCallback, useEffect, useState } from "react";
 import { synchronizeLatestListings, type ManualSynchronizationState } from "@/app/actions";
 import type { SynchronizationStatus } from "@/application/ingestion/synchronization-status";
 import type { Locale } from "./copy";
@@ -10,7 +10,7 @@ import { RefreshIcon } from "./icons";
 const initialState: ManualSynchronizationState = { outcome: "idle" };
 const autoDismissMilliseconds = 6_000;
 const progressPollMilliseconds = 4_000;
-const foregroundMilliseconds = 20_000;
+const foregroundMilliseconds = 30_000;
 const refreshMilliseconds = 12_000;
 const noProgressMilliseconds = 4 * 60_000;
 
@@ -49,10 +49,17 @@ interface SynchronizationButtonProps {
   locale: Locale;
 }
 
-export function SynchronizationButton({
+export function SynchronizationButton(props: SynchronizationButtonProps) {
+  const [attempt, setAttempt] = useState(0);
+  const reset = useCallback(() => setAttempt((value) => value + 1), []);
+  return <UpdateAttempt key={attempt} {...props} onTimeout={reset} />;
+}
+
+function UpdateAttempt({
+  onTimeout,
   activeSynchronization,
   locale,
-}: SynchronizationButtonProps) {
+}: SynchronizationButtonProps & { onTimeout: () => void }) {
   const [state, formAction, pending] = useActionState(
     synchronizeLatestListings,
     initialState,
@@ -61,6 +68,11 @@ export function SynchronizationButton({
   const [progress, setProgress] = useState<{ runId: string; fetchedCount: number }>();
   const [finishedUpdate, setFinishedUpdate] = useState<FinishedUpdate>();
   const [backgroundRunId, setBackgroundRunId] = useState<string>();
+  useEffect(() => {
+    if (!pending) return;
+    const timeout = setTimeout(onTimeout, foregroundMilliseconds);
+    return () => clearTimeout(timeout);
+  }, [pending, onTimeout]);
   const useActionRun = state.runId && (!activeSynchronization ||
     (state.startedAt ?? "") >= activeSynchronization.startedAt);
   const runId = useActionRun ? state.runId : activeSynchronization?.runId;
@@ -162,7 +174,7 @@ export function SynchronizationButton({
   const label = pending
     ? english ? "Updating…" : "Uppdaterar…"
     : isBackground
-      ? english ? "Catching up" : "Hämtar saknade annonser"
+      ? english ? "Update listings" : "Uppdatera annonser"
       : isBusy
         ? english ? "Update running" : "Uppdatering körs"
         : english ? "Update listings" : "Uppdatera annonser";
@@ -184,7 +196,7 @@ export function SynchronizationButton({
             : status?.outcome === "failed" || state.outcome === "failed"
             ? english ? "The update failed. Try again." : "Uppdateringen misslyckades. Försök igen."
             : isBackground
-              ? english ? "Catching up. Saved listings appear as they come in." : "Hämtar saknade annonser. Sparade annonser visas löpande."
+              ? undefined
               : isBusy
                 ? english ? "Checking for new listings…" : "Söker efter nya annonser…"
               : state.outcome === "busy"
@@ -194,7 +206,7 @@ export function SynchronizationButton({
   const fetchedCount = progress?.runId === runId
     ? progress?.fetchedCount
     : activeSynchronization?.fetchedCount;
-  const progressLabel = isBusy && fetchedCount
+  const progressLabel = isBusy && !isBackground && fetchedCount
     ? fetchedCount.toLocaleString(english ? "en-SE" : "sv-SE")
     : undefined;
 
@@ -212,7 +224,7 @@ export function SynchronizationButton({
           }
           aria-label={label}
           className="flex h-11 items-center gap-2 rounded-xl border border-border bg-surface-muted px-3.5 text-sm font-semibold text-accent-strong shadow-sm transition hover:border-border-strong hover:bg-surface hover:shadow-md active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-65"
-          disabled={pending || isBusy}
+          disabled={pending || (isBusy && !isBackground)}
           type="submit"
         >
           <RefreshIcon className={`size-4 ${pending || (isBusy && !isBackground) ? "animate-spin" : ""}`} />

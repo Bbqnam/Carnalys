@@ -60,6 +60,8 @@ export async function continueManualCatalogUpdate(runId: string) {
     const result = await synchronizeMarketplace(importers[index], {
       mode: "incremental",
       incrementalCatchUp: true,
+      // Start each source at its newest page, then resume only this request's slices.
+      resumeSince: parent.startedAt,
       incrementalSliceEndsAt: now.getTime() + manualSyncSliceMs,
       incrementalLookbackHours: 30,
       analysisRefreshLimit: 250,

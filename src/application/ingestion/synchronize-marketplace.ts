@@ -41,6 +41,7 @@ export interface SynchronizationOptions {
   incrementalLookbackHours?: number;
   incrementalMaximumPages?: number;
   incrementalCatchUp?: boolean;
+  resumeSince?: Date;
   incrementalSliceEndsAt?: number;
   incrementalKnownPageThreshold?: number;
   analysisRefreshLimit?: number;
@@ -510,6 +511,7 @@ export async function synchronizeMarketplace(
     mode,
     resumeOnly: options.resumeOnly,
     resumeIncremental: options.incrementalCatchUp,
+    resumeSince: options.resumeSince,
   });
 
   try {

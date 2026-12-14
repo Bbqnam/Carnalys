@@ -26,9 +26,6 @@ export interface ManualSynchronizationState {
 export async function synchronizeLatestListings(): Promise<ManualSynchronizationState> {
   let run: Awaited<ReturnType<typeof startSynchronizationRun>>;
   try {
-    const active = await getActiveSynchronization(manualCatalogProvider);
-    if (active) return { outcome: "busy", runId: active.runId, startedAt: active.startedAt };
-
     await assertManualSynchronizationNotThrottled(manualCatalogProvider);
     run = await startSynchronizationRun({
       provider: manualCatalogProvider,

@@ -152,6 +152,7 @@ export async function startSynchronizationRun({
   mode,
   resumeOnly = false,
   resumeIncremental = false,
+  resumeSince,
 }: {
   provider: string;
   sourceScope: string;
@@ -159,11 +160,24 @@ export async function startSynchronizationRun({
   mode: SynchronizationMode;
   resumeOnly?: boolean;
   resumeIncremental?: boolean;
+  resumeSince?: Date;
 }): Promise<SynchronizationRunHandle> {
   await initializeDatabase();
   const now = new Date();
 
   const attempt = () => prisma.$transaction(async (transaction) => {
+    // Replace only the coordinator. Individual marketplace locks still protect
+    // writes already in flight. Changing phase fences the old worker's commit.
+    if (provider === manualCatalogProvider) {
+      const previous = await transaction.synchronizationLock.findUnique({ where: { provider } });
+      if (previous && previous.acquiredAt.getTime() <= now.getTime() - manualSynchronizationCooldownMilliseconds) {
+        await transaction.importRun.updateMany({
+          where: { id: previous.runId, status: "running" },
+          data: { status: "interrupted", phase: "interrupted", completedAt: now, stopReason: "superseded" },
+        });
+        await transaction.synchronizationLock.deleteMany({ where: { provider, runId: previous.runId } });
+      }
+    }
     await releaseStaleOrAssertAvailable(transaction, provider, now);
 
     const resumable =
@@ -182,6 +196,7 @@ export async function startSynchronizationRun({
           ? await transaction.importRun.findFirst({
               where: {
                 provider, mode: "incremental",
+                ...(resumeSince && { startedAt: { gte: resumeSince } }),
                 status: { in: ["interrupted", "failed"] },
                 ...(checkpointScope && {
                   sourceScope: { startsWith: `${checkpointScope}:cutoff=` },
