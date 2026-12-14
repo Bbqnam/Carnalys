@@ -28,7 +28,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  refresh:
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [blocket, bytbil, hedin, autohero]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL }}
+      BLOCKET_UNOFFICIAL_API_URL: ${{ secrets.BLOCKET_UNOFFICIAL_API_URL }}
+      BLOCKET_INCREMENTAL_LOOKBACK_HOURS: "30"
+      BLOCKET_POLL_LIMIT: ${{ github.event.inputs.poll_limit || '12000' }}
+      BLOCKET_POLL_CONCURRENCY: "15"
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Check catalogue state and visibility
+        id: checks
+        run: node --import tsx --test src/application/ingestion/synchronization-status.test.ts src/domain/market/representative-listing-policy.test.ts
+
+      - name: Fetch newest ads before resuming older work
+        timeout-minutes: 15
+        run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --latest-first --source=${{ matrix.source }}
+      - name: Continue saved coverage
+        if: ${{ !cancelled() && steps.checks.outcome == 'success' }}
+        timeout-minutes: 40
+        run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --catch-up --bounded-recovery --source=${{ matrix.source }}
+
   sync:
+    needs: refresh
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -49,21 +86,6 @@ jobs:
       - run: npx prisma generate
       - name: Check catalogue state and visibility
         run: node --import tsx --test src/application/ingestion/synchronization-status.test.ts src/domain/market/representative-listing-policy.test.ts
-
-      # --- additions: newest-first incremental refresh, one step per source so
-      #     one source being down does not block the others or the removal poll.
-      - name: Sync Blocket (incremental)
-        continue-on-error: true
-        run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --catch-up
-      - name: Sync Bytbil (incremental)
-        continue-on-error: true
-        run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --catch-up --source=bytbil
-      - name: Sync Hedin (incremental)
-        continue-on-error: true
-        run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --catch-up --source=hedin
-      - name: Sync Autohero (incremental)
-        continue-on-error: true
-        run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --catch-up --source=autohero
 
       # --- removals: the layered availability poll (API 404 + real ad page
       #     "sold or removed" notice). Rotates oldest-checked-first, so ~2 weeks

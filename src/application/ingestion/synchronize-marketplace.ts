@@ -42,6 +42,7 @@ export interface SynchronizationOptions {
   incrementalMaximumPages?: number;
   incrementalCatchUp?: boolean;
   resumeSince?: Date;
+  newestPassUntil?: number;
   incrementalSliceEndsAt?: number;
   incrementalKnownPageThreshold?: number;
   analysisRefreshLimit?: number;
@@ -302,6 +303,12 @@ async function runIncrementalSynchronization(
       `Sida ${pageNumber}/${Math.min(page.lastPage, maximumPages)}: ${writeResult.createdCount} nya, ${writeResult.updatedCount} ändrade, ${writeResult.unchangedCount} oförändrade.`,
     );
 
+    // A quick pass never establishes full coverage, even at a provider page cap.
+    if (options.newestPassUntil && (Date.now() >= options.newestPassUntil ||
+        page.currentPage >= page.lastPage || consecutiveKnownOldPages >= knownPageThreshold)) {
+      stopReason = "newest_pass";
+      break;
+    }
     if (consecutiveKnownOldPages >= (options.incrementalSliceEndsAt ? 1 : knownPageThreshold)) {
       stopReason = catchUp ? "covered_previous_sync" : "known_lookback_boundary";
       break;

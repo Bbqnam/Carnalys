@@ -79,15 +79,18 @@ async function runOnce() {
             : "BLOCKET";
   const maxPagesEnv = `${envPrefix}_INCREMENTAL_MAX_PAGES`;
   const knownPagesEnv = `${envPrefix}_INCREMENTAL_KNOWN_PAGES`;
+  const latestFirst = process.argv.includes("--latest-first");
   const result = await synchronizeMarketplace(importer, {
     mode,
     resumeOnly,
+    newestPassUntil: latestFirst ? Date.now() + 12 * 60_000 : undefined,
+    incrementalSliceEndsAt: process.argv.includes("--bounded-recovery") ? Date.now() + 35 * 60_000 : undefined,
     incrementalCatchUp: process.argv.includes("--catch-up"),
     incrementalLookbackHours: environmentInteger(
       "BLOCKET_INCREMENTAL_LOOKBACK_HOURS",
       72,
     ),
-    incrementalMaximumPages: process.argv.includes("--sample")
+    incrementalMaximumPages: latestFirst ? Number.MAX_SAFE_INTEGER : process.argv.includes("--sample")
       ? 1
       : environmentInteger(maxPagesEnv, source === "blocket" ? 40 : 20),
     incrementalKnownPageThreshold: environmentInteger(knownPagesEnv, 2),
