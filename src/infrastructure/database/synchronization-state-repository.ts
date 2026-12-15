@@ -6,6 +6,7 @@ import type {
   VehicleSearchPartition,
 } from "@/application/ingestion/types";
 import {
+  manualCatalogBudgetMs,
   manualCatalogCanAdvance,
   manualCatalogProvider,
   summarizeSynchronization,
@@ -742,6 +743,16 @@ export async function getPublicSynchronizationStatus(runId: string) {
     persistent: run.provider === manualCatalogProvider,
   });
   if (status.outcome === "running" && run.provider === manualCatalogProvider) {
+    if (Date.now() >= run.startedAt.getTime() + manualCatalogBudgetMs) {
+      await prisma.$transaction(async (tx) => {
+        const closed = await tx.importRun.updateMany({
+          where: { id: runId, status: "running" },
+          data: { status: "completed_with_errors", phase: "completed", completedAt: new Date(), stopReason: "manual_time_limit" },
+        });
+        if (closed.count) await tx.synchronizationLock.deleteMany({ where: { provider: manualCatalogProvider, runId } });
+      });
+      return { status: { outcome: "warning" as const, createdCount: run.createdCount, updatedCount: run.updatedCount }, advanceManualQueue: false };
+    }
     const children = await prisma.importRun.aggregate({
       where: { provider: { in: Object.keys(listingSources) }, startedAt: { gte: run.startedAt } },
       _sum: { fetchedCount: true },
@@ -757,7 +768,7 @@ export async function getPublicSynchronizationStatus(runId: string) {
   }
   if (status.outcome === "warning" && run.provider === manualCatalogProvider) {
     const failed = await prisma.importRun.findMany({
-      where: { provider: { in: Object.keys(listingSources) }, startedAt: { gte: run.startedAt }, status: { in: ["failed", "completed_with_errors"] } },
+      where: { provider: { in: Object.keys(listingSources) }, startedAt: { gte: run.startedAt }, status: { in: ["failed", "interrupted", "completed_with_errors"] } },
       select: { provider: true },
       distinct: ["provider"],
     });

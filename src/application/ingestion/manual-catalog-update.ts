@@ -7,9 +7,9 @@ import { HedinImporter } from "@/infrastructure/marketplaces/hedin/importer";
 import { AutoheroImporter } from "@/infrastructure/marketplaces/autohero/importer";
 import { SynchronizationAlreadyRunningError } from "@/infrastructure/database/synchronization-state-repository";
 import { refreshBatchDerivedData, synchronizeMarketplace } from "./synchronize-marketplace";
-import { manualCatalogCanAdvance, manualCatalogLeaseMs, manualCatalogProvider, manualCatalogQueueState } from "./synchronization-status";
+import { manualCatalogBudgetMs, manualCatalogCanAdvance, manualCatalogLeaseMs, manualCatalogProvider, manualCatalogQueueState } from "./synchronization-status";
 
-const manualSyncSliceMs = 25_000;
+const manualSyncSliceMs = 15_000;
 
 // Each invocation saves a bounded slice. Polling continues the persisted queue.
 export async function continueManualCatalogUpdate(runId: string) {
@@ -17,6 +17,8 @@ export async function continueManualCatalogUpdate(runId: string) {
     where: { id: runId, provider: manualCatalogProvider, status: "running" },
   });
   if (!parent || !manualCatalogCanAdvance(parent.phase, parent.heartbeatAt)) return false;
+  const deadline = parent.startedAt.getTime() + manualCatalogBudgetMs;
+  if (Date.now() >= deadline) return false;
   const importers = [
     new BlocketUnofficialImporter(undefined, existingListingDetailPayloads),
     new BytbilImporter(undefined, existingListingPayloads),
@@ -51,7 +53,6 @@ export async function continueManualCatalogUpdate(runId: string) {
   });
   if (!claimed.count) return false;
 
-  let sourceFinished = false;
   let createdCount = 0;
   let updatedCount = 0;
   let failedCount = 0;
@@ -60,9 +61,9 @@ export async function continueManualCatalogUpdate(runId: string) {
     const result = await synchronizeMarketplace(importers[index], {
       mode: "incremental",
       incrementalCatchUp: true,
-      // Start each source at its newest page, then resume only this request's slices.
       resumeSince: parent.startedAt,
-      incrementalSliceEndsAt: now.getTime() + manualSyncSliceMs,
+      newestPagesOnly: true,
+      incrementalSliceEndsAt: Math.min(deadline, now.getTime() + manualSyncSliceMs),
       incrementalLookbackHours: 30,
       analysisRefreshLimit: 250,
       deferDerivedData: true,
@@ -80,28 +81,27 @@ export async function continueManualCatalogUpdate(runId: string) {
         console.error("Catalogue analysis refresh failed", error);
       }
     }
-    if (result.status !== "interrupted") {
-      // A resumed older job must be followed by a fresh head scan for this click.
-      sourceFinished = result.startedAt >= parent.startedAt;
-      createdCount = result.createdCount;
-      updatedCount = result.updatedCount;
-      failedCount += result.status === "completed" ? 0 : 1;
-    }
+    createdCount = result.createdCount;
+    updatedCount = result.updatedCount;
+    failedCount += result.status === "completed" ? 0 : 1;
   } catch (error) {
+    failedCount = 1;
     if (!(error instanceof SynchronizationAlreadyRunningError)) {
-      sourceFinished = true;
-      failedCount = 1;
       console.error(`Catalogue source ${importers[index].provider} failed`, error);
     }
   }
 
-  if (sourceFinished) completedSources |= 1 << index;
-  const finished = completedSources === (1 << importers.length) - 1;
+  // One attempt per source. Interrupted pages stay available for nightly recovery.
+  completedSources |= 1 << index;
+  const exhausted = Date.now() >= deadline;
+  const allAttempted = completedSources === (1 << importers.length) - 1;
+  if (exhausted && !allAttempted) failedCount++;
+  const finished = exhausted || allAttempted;
   let nextIndex = (index + 1) % importers.length;
   while (!finished && (completedSources & (1 << nextIndex))) {
     nextIndex = (nextIndex + 1) % importers.length;
   }
-  if (finished && await refreshBatchDerivedData([])) failedCount++;
+  if (finished && !exhausted && await refreshBatchDerivedData([])) failedCount++;
   return prisma.$transaction(async (transaction) => {
     const updated = await transaction.importRun.updateMany({
       where: { id: runId, phase: workingPhase, heartbeatAt: now },

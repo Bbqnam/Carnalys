@@ -1,3 +1,4 @@
+export const manualCatalogBudgetMs = 120_000;
 export const manualCatalogProvider = "manual_catalog";
 export const synchronizationHeartbeatTimeoutMs = 5 * 60 * 1_000;
 export const manualCatalogLeaseMs = 180_000;

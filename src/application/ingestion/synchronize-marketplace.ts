@@ -43,6 +43,7 @@ export interface SynchronizationOptions {
   incrementalCatchUp?: boolean;
   resumeSince?: Date;
   newestPassUntil?: number;
+  newestPagesOnly?: boolean;
   incrementalSliceEndsAt?: number;
   incrementalKnownPageThreshold?: number;
   analysisRefreshLimit?: number;
@@ -315,6 +316,10 @@ async function runIncrementalSynchronization(
     }
     if (catchUp && page.currentPage >= page.lastPage &&
         page.totalMatches > importer.maximumResultsPerPartition) {
+      if (options.newestPagesOnly) {
+        await interruptSynchronizationRun(run, "Leave partition recovery to the nightly job.");
+        return { changedListingIds } satisfies IncrementalRunResult;
+      }
       return runReconciliation(importer, run, options);
     }
     if (page.currentPage >= page.lastPage) {

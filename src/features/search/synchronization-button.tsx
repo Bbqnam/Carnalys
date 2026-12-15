@@ -161,8 +161,15 @@ function UpdateAttempt({
       timeout = setTimeout(poll, progressPollMilliseconds * Math.max(1, failures));
     }
 
+    const limit = setTimeout(() => {
+      cancelled = true;
+      controller?.abort();
+      clearTimeout(timeout);
+      finish({ outcome: "paused" });
+    }, 130_000);
     void poll();
     return () => {
+      clearTimeout(limit);
       cancelled = true;
       controller?.abort();
       clearTimeout(timeout);
@@ -198,8 +205,8 @@ function UpdateAttempt({
         : `Klart. ${status.createdCount} nya och ${status.updatedCount} uppdaterade.`
       : status?.outcome === "warning"
         ? english
-          ? `Update incomplete. Sources requiring attention: ${status.failedSources?.join(", ") || "see source status"}.`
-          : `Uppdateringen är ofullständig. Källor som behöver åtgärdas: ${status.failedSources?.join(", ") || "se källstatus"}.`
+          ? `Partial update. ${status.createdCount} new, ${status.updatedCount} updated. Older ads are checked nightly.`
+          : `Delvis uppdaterat. ${status.createdCount} nya, ${status.updatedCount} uppdaterade. Äldre annonser kontrolleras varje natt.`
         : status?.outcome === "unavailable"
           ? english ? "Could not check progress. Try again." : "Kunde inte kontrollera status. Försök igen."
           : status?.outcome === "paused"
