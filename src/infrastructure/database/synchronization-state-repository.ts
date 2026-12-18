@@ -669,7 +669,7 @@ export async function getLatestIncrementalCoverage(provider: string, recent = fa
     where: {
       provider,
       mode: "incremental",
-      status: recent ? "completed" : { in: ["completed", "completed_with_errors"] },
+      status: { in: ["completed", "completed_with_errors"] },
       checkpoints: { none: { status: { notIn: ["completed", "split"] } } },
       stopReason: { in: recent ? ["recent_covered"] : ["covered_previous_sync", "source_exhausted"] },
     },
