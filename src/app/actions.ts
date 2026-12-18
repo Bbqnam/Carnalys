@@ -2,7 +2,7 @@
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { after } from "next/server";
-import { continueManualCatalogUpdate } from "@/application/ingestion/manual-catalog-update";
+import { drainManualUpdate } from "@/application/ingestion/drain-manual-update";
 import { prisma } from "@/infrastructure/database/prisma";
 import { manualCatalogProvider } from "@/application/ingestion/synchronization-status";
 import {
@@ -43,10 +43,10 @@ export async function synchronizeLatestListings(): Promise<ManualSynchronization
 
   await prisma.importRun.update({
     where: { id: run.id },
-    data: { phase: "queued:0:0:v2" },
+    data: { phase: "queued:0:0:v3" },
   });
   after(async () => {
-    if (!await continueManualCatalogUpdate(run.id)) return;
+    await drainManualUpdate(run.id);
     revalidatePath("/");
     revalidateTag(catalogCountCacheTag, { expire: 0 });
     revalidateTag(marketAnalysisCacheTag, "max");

@@ -1,4 +1,4 @@
-export const manualCatalogBudgetMs = 120_000;
+export const manualCatalogBudgetMs = 20 * 60_000;
 export const manualCatalogProvider = "manual_catalog";
 export const synchronizationHeartbeatTimeoutMs = 5 * 60 * 1_000;
 export const manualCatalogLeaseMs = 180_000;
@@ -45,7 +45,7 @@ export function manualCatalogQueueState(
   latestRuns: readonly { provider: string; status: string }[],
 ) {
   const parts = phase.split(":");
-  if (parts[3] === "v2") {
+  if (parts[3] === "v3" || (parts[3] === "v2" && providers.length === 4)) {
     return {
       index: Number(parts[1] ?? 0),
       completedSources: Number(parts[2] ?? 0) & ((1 << providers.length) - 1),

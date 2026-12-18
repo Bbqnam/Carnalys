@@ -80,7 +80,7 @@ async function incrementalCoverageCutoff(
 ) {
   const frozen = Number(run.sourceScope.split(":cutoff=")[1]);
   if (Number.isFinite(frozen) && frozen > 0) return new Date(frozen);
-  const previous = await getLatestIncrementalCoverage(run.provider);
+  const previous = await getLatestIncrementalCoverage(run.provider, options.newestPagesOnly);
   const cutoff = previous
     ? new Date(previous.startedAt.getTime() - 15 * 60_000)
     : new Date(run.startedAt.getTime() - positiveInteger(options.incrementalLookbackHours, 30) * 3_600_000);
@@ -310,15 +310,15 @@ async function runIncrementalSynchronization(
       stopReason = "newest_pass";
       break;
     }
-    if (consecutiveKnownOldPages >= (options.incrementalSliceEndsAt ? 1 : knownPageThreshold)) {
+    if (consecutiveKnownOldPages >= (options.incrementalSliceEndsAt && !options.newestPagesOnly ? 1 : knownPageThreshold)) {
       stopReason = catchUp ? "covered_previous_sync" : "known_lookback_boundary";
       break;
     }
     if (catchUp && page.currentPage >= page.lastPage &&
         page.totalMatches > importer.maximumResultsPerPartition) {
       if (options.newestPagesOnly) {
-        await interruptSynchronizationRun(run, "Leave partition recovery to the nightly job.");
-        return { changedListingIds } satisfies IncrementalRunResult;
+        stopReason = "recent_limit";
+        break;
       }
       return runReconciliation(importer, run, options);
     }
@@ -341,7 +341,7 @@ async function runIncrementalSynchronization(
       beforeFinish.failedCount > 0 || derivedDataFailed
         ? "completed_with_errors"
         : "completed",
-    stopReason,
+    stopReason: options.newestPagesOnly && stopReason !== "recent_limit" ? "recent_covered" : stopReason,
   });
 
   return { changedListingIds } satisfies IncrementalRunResult;
@@ -519,7 +519,9 @@ export async function synchronizeMarketplace(
   const run = await startSynchronizationRun({
     provider: importer.provider,
     sourceScope: importer.scope,
-    checkpointScope: importer.checkpointScope,
+    checkpointScope: options.newestPagesOnly
+      ? `${importer.checkpointScope ?? importer.scope}:recent`
+      : importer.checkpointScope,
     mode,
     resumeOnly: options.resumeOnly,
     resumeIncremental: options.incrementalCatchUp,

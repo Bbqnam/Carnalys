@@ -1,6 +1,5 @@
 import Image, { type StaticImageData } from "next/image";
 import blocketMark from "@/logos/sources/blocket.svg";
-import bytbilMark from "@/logos/sources/bytbil.svg";
 import hedinMark from "@/logos/sources/hedin.svg";
 import { listingSource } from "@/infrastructure/marketplaces/source-registry";
 import { sourceListingLabel } from "./source-label";
@@ -15,7 +14,6 @@ export interface SourceLogoProps {
 /** Official wordmark per source, keyed by the registry's `logoKey`. */
 const sourceMarks: Record<string, StaticImageData> = {
   blocket: blocketMark,
-  bytbil: bytbilMark,
   hedin: hedinMark,
 };
 
@@ -28,7 +26,7 @@ const MARK_MAX_WIDTH = 60;
 /** A near-square lockup carries far less ink than a wide wordmark at the same
  *  height, so it reads as the odd one out in a row of them. Nudging its drawn
  *  height up evens out the visual weight; the width cap still contains it. */
-const MARK_SCALE: Record<string, number> = { bytbil: 1.6 };
+const MARK_SCALE: Record<string, number> = {};
 
 /** These wordmarks are drawn in a fixed dark gray/navy (`#4d4d4d`, `#333333`,
  *  `#0B1F3A`) with no theme-aware variant, so they go nearly invisible on the
@@ -36,7 +34,7 @@ const MARK_SCALE: Record<string, number> = { bytbil: 1.6 };
  *  light backing chip behind the mark, transparent in light mode (see
  *  `--brand-chip` in globals.css) so nothing changes there. Blocket's red is
  *  left alone — it already reads fine on both themes. */
-const NEEDS_DARK_CHIP = new Set(["bytbil", "hedin"]);
+const NEEDS_DARK_CHIP = new Set(["hedin"]);
 
 function Mark({
   provider,

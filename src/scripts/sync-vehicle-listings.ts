@@ -12,7 +12,6 @@ import {
   existingListingPayloads,
 } from "@/infrastructure/database/listing-write-repository";
 import { BlocketUnofficialImporter } from "@/infrastructure/marketplaces/blocket-unofficial/importer";
-import { BytbilImporter } from "@/infrastructure/marketplaces/bytbil/importer";
 import { HedinImporter } from "@/infrastructure/marketplaces/hedin/importer";
 import { AutoheroImporter } from "@/infrastructure/marketplaces/autohero/importer";
 
@@ -26,12 +25,11 @@ const sourceArgument = process.argv.find((argument) => argument.startsWith("--so
 const source = sourceArgument?.split("=", 2)[1] ?? "blocket";
 if (
   source !== "blocket" &&
-  source !== "bytbil" &&
   source !== "hedin" &&
   source !== "autohero"
 ) {
   throw new Error(
-    `Okänd källa: ${source}. Välj blocket, bytbil, hedin eller autohero.`,
+    `Okänd källa: ${source}. Välj blocket, hedin eller autohero.`,
   );
 }
 const watch = command === "watch" || process.argv.includes("--watch");
@@ -62,17 +60,13 @@ async function runOnce() {
       : "Hämtar de senaste fordonsannonserna…",
   );
   const importer =
-    source === "bytbil"
-        ? new BytbilImporter(undefined, existingListingPayloads)
-        : source === "hedin"
+    source === "hedin"
           ? new HedinImporter(undefined, existingListingPayloads)
           : source === "autohero"
             ? new AutoheroImporter(undefined, existingListingPayloads)
             : new BlocketUnofficialImporter(undefined, existingListingDetailPayloads);
   const envPrefix =
-    source === "bytbil"
-        ? "BYTBIL"
-        : source === "hedin"
+    source === "hedin"
           ? "HEDIN"
           : source === "autohero"
             ? "AUTOHERO"
@@ -83,9 +77,10 @@ async function runOnce() {
   const result = await synchronizeMarketplace(importer, {
     mode,
     resumeOnly,
-    newestPassUntil: latestFirst ? Date.now() + 12 * 60_000 : undefined,
-    incrementalSliceEndsAt: process.argv.includes("--bounded-recovery") ? Date.now() + 35 * 60_000 : undefined,
-    incrementalCatchUp: process.argv.includes("--catch-up"),
+    newestPagesOnly: latestFirst,
+    resumeSince: latestFirst ? new Date() : undefined,
+    incrementalSliceEndsAt: latestFirst ? Date.now() + 22 * 60_000 : process.argv.includes("--bounded-recovery") ? Date.now() + 35 * 60_000 : undefined,
+    incrementalCatchUp: latestFirst || process.argv.includes("--catch-up"),
     incrementalLookbackHours: environmentInteger(
       "BLOCKET_INCREMENTAL_LOOKBACK_HOURS",
       72,

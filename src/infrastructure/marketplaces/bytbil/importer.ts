@@ -5,7 +5,7 @@ import type {
   MarketplaceRequestFailure,
   VehicleSearchPartition,
 } from "@/application/ingestion/types";
-import { listingSources } from "../source-registry";
+import { listingSource } from "../source-registry";
 import { BytbilClient, BytbilRequestError } from "./client";
 import {
   bytbilSummaryFingerprint,
@@ -91,7 +91,7 @@ function cachedFingerprint(payload: unknown) {
 }
 
 export class BytbilImporter implements MarketplaceImporter {
-  readonly source = listingSources.bytbil;
+  readonly source = listingSource("bytbil");
   readonly provider = this.source.key;
   readonly scope = "all-vehicles";
   // Filtered result sets are split before the source pagination limit.

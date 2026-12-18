@@ -32,9 +32,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [blocket, bytbil, hedin, autohero]
+        source: [blocket, hedin, autohero]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       DIRECT_URL: ${{ secrets.DIRECT_URL }}
@@ -56,7 +56,7 @@ jobs:
         run: node --import tsx --test src/application/ingestion/synchronization-status.test.ts src/domain/market/representative-listing-policy.test.ts
 
       - name: Fetch newest ads before resuming older work
-        timeout-minutes: 15
+        timeout-minutes: 27
         run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --latest-first --source=${{ matrix.source }}
       - name: Continue saved coverage
         if: ${{ !cancelled() && steps.checks.outcome == 'success' }}
@@ -101,7 +101,6 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '0 2 * * *' }}
         continue-on-error: true
         run: |
-          npm run data:availability:write -- --source=bytbil --limit=500
           npm run data:availability:write -- --source=hedin --limit=500
           npm run data:availability:write -- --source=autohero --limit=500
 

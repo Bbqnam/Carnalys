@@ -16,7 +16,7 @@ const noProgressMilliseconds = 4 * 60_000;
 
 type FinishedUpdate = {
   runId: string;
-  status: Exclude<SynchronizationStatus, { outcome: "running" }> | { outcome: "unavailable" | "paused" };
+  status: Exclude<SynchronizationStatus, { outcome: "running" }> | { outcome: "unavailable" | "background" };
 };
 
 function SynchronizationStatusMessage({ message }: { message: string }) {
@@ -144,7 +144,7 @@ function UpdateAttempt({
           router.refresh();
         }
         if (now - lastProgress >= noProgressMilliseconds) {
-          finish({ outcome: "paused" });
+          finish({ outcome: "background" });
           return;
         }
       } catch {
@@ -165,7 +165,7 @@ function UpdateAttempt({
       cancelled = true;
       controller?.abort();
       clearTimeout(timeout);
-      finish({ outcome: "paused" });
+      finish({ outcome: "background" });
     }, 130_000);
     void poll();
     return () => {
@@ -190,7 +190,7 @@ function UpdateAttempt({
       return english ? `${createdCount} new · ${updatedCount} updated` : `${createdCount} nya · ${updatedCount} uppdaterade`;
     }
     if (status?.outcome === "warning") return english ? "Partial update" : "Delvis uppdaterat";
-    if (status?.outcome === "paused") return english ? "Paused · Retry" : "Pausad · Försök igen";
+    if (status?.outcome === "background") return english ? "Updating in background" : "Uppdaterar i bakgrunden";
     if (timeoutExpired || status?.outcome === "unavailable") return english ? "No response · Retry" : "Inget svar · Försök igen";
     if (status?.outcome === "failed" || state.outcome === "failed") return english ? "Failed · Retry" : "Fel · Försök igen";
     if (state.outcome === "busy") return english ? "Updated recently" : "Nyligen uppdaterad";
@@ -209,12 +209,12 @@ function UpdateAttempt({
           : `Delvis uppdaterat. ${status.createdCount} nya, ${status.updatedCount} uppdaterade. Äldre annonser kontrolleras varje natt.`
         : status?.outcome === "unavailable"
           ? english ? "Could not check progress. Try again." : "Kunde inte kontrollera status. Försök igen."
-          : status?.outcome === "paused"
-            ? english ? "No recent progress. Try again." : "Inga nya framsteg. Försök igen."
+          : status?.outcome === "background"
+            ? english ? "Click to check progress." : "Klicka för att se status."
             : status?.outcome === "failed" || state.outcome === "failed"
             ? english ? "The update failed. Try again." : "Uppdateringen misslyckades. Försök igen."
             : isBackground
-              ? english ? "Still checking ads. Click to start a fresh update." : "Sökningen pågår. Klicka för att starta en ny uppdatering."
+              ? english ? "Still checking ads. Click to check progress." : "Sökningen pågår. Klicka för att se status."
               : isBusy
                 ? english ? "Checking for new listings…" : "Söker efter nya annonser…"
               : state.outcome === "busy"
@@ -246,7 +246,7 @@ function UpdateAttempt({
           disabled={pending || (isBusy && !isBackground)}
           type="submit"
         >
-          <RefreshIcon className={`size-4 ${pending || isBusy ? "animate-spin" : ""}`} />
+          <RefreshIcon className={`size-4 ${pending || (isBusy && !isBackground) ? "animate-spin" : ""}`} />
           <span aria-live="polite" className="hidden sm:inline">
             {label}
           </span>

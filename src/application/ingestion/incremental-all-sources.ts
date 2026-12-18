@@ -8,7 +8,6 @@ import {
 } from "@/infrastructure/database/synchronization-state-repository";
 import { AutoheroImporter } from "@/infrastructure/marketplaces/autohero/importer";
 import { BlocketUnofficialImporter } from "@/infrastructure/marketplaces/blocket-unofficial/importer";
-import { BytbilImporter } from "@/infrastructure/marketplaces/bytbil/importer";
 import { HedinImporter } from "@/infrastructure/marketplaces/hedin/importer";
 import {
   refreshBatchDerivedData,
@@ -49,7 +48,6 @@ export interface AllSourcesIncrementalResult {
 function buildImporters(providers?: readonly string[]): MarketplaceImporter[] {
   const all: MarketplaceImporter[] = [
     new BlocketUnofficialImporter(undefined, existingListingDetailPayloads),
-    new BytbilImporter(undefined, existingListingPayloads),
     new HedinImporter(undefined, existingListingPayloads),
     new AutoheroImporter(undefined, existingListingPayloads),
   ];

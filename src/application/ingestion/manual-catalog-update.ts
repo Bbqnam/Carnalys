@@ -2,16 +2,15 @@ import { refreshStoredListingAnalyses } from "@/infrastructure/database/listing-
 import { prisma } from "@/infrastructure/database/prisma";
 import { existingListingDetailPayloads, existingListingPayloads } from "@/infrastructure/database/listing-write-repository";
 import { BlocketUnofficialImporter } from "@/infrastructure/marketplaces/blocket-unofficial/importer";
-import { BytbilImporter } from "@/infrastructure/marketplaces/bytbil/importer";
 import { HedinImporter } from "@/infrastructure/marketplaces/hedin/importer";
 import { AutoheroImporter } from "@/infrastructure/marketplaces/autohero/importer";
 import { SynchronizationAlreadyRunningError } from "@/infrastructure/database/synchronization-state-repository";
 import { refreshBatchDerivedData, synchronizeMarketplace } from "./synchronize-marketplace";
 import { manualCatalogBudgetMs, manualCatalogCanAdvance, manualCatalogLeaseMs, manualCatalogProvider, manualCatalogQueueState } from "./synchronization-status";
 
-const manualSyncSliceMs = 15_000;
+const manualSyncSliceMs = 45_000;
 
-// Each invocation saves a bounded slice. Polling continues the persisted queue.
+// Only the server worker advances this queue.
 export async function continueManualCatalogUpdate(runId: string) {
   const parent = await prisma.importRun.findFirst({
     where: { id: runId, provider: manualCatalogProvider, status: "running" },
@@ -21,12 +20,11 @@ export async function continueManualCatalogUpdate(runId: string) {
   if (Date.now() >= deadline) return false;
   const importers = [
     new BlocketUnofficialImporter(undefined, existingListingDetailPayloads),
-    new BytbilImporter(undefined, existingListingPayloads),
     new HedinImporter(undefined, existingListingPayloads),
     new AutoheroImporter(undefined, existingListingPayloads),
   ];
   const providers = importers.map((importer) => importer.provider);
-  const legacyQueue = parent.phase.split(":")[3] !== "v2";
+  const legacyQueue = parent.phase.split(":")[3] !== "v3";
   const latest = legacyQueue
     ? await prisma.importRun.findMany({
         where: { provider: { in: providers }, startedAt: { gte: parent.startedAt } },
@@ -37,8 +35,9 @@ export async function continueManualCatalogUpdate(runId: string) {
     : [];
   const queue = manualCatalogQueueState(parent.phase, parent.failedCount, providers, latest);
   const { index, inheritedFailures } = queue;
+  if (index < 0 || !importers[index]) return false;
   let completedSources = queue.completedSources;
-  const workingPhase = `working:${index}:${completedSources}:v2`;
+  const workingPhase = `working:${index}:${completedSources}:v3`;
   const now = new Date();
   const claimed = await prisma.importRun.updateMany({
     where: {
@@ -56,7 +55,7 @@ export async function continueManualCatalogUpdate(runId: string) {
   let createdCount = 0;
   let updatedCount = 0;
   let failedCount = 0;
-  let savedListings = false;
+  let continueSource = false;
   try {
     const result = await synchronizeMarketplace(importers[index], {
       mode: "incremental",
@@ -68,8 +67,7 @@ export async function continueManualCatalogUpdate(runId: string) {
       analysisRefreshLimit: 250,
       deferDerivedData: true,
     });
-    savedListings = result.changedListingIds.length > 0;
-    if (savedListings) {
+    if (result.changedListingIds.length > 0) {
       await prisma.importRun.updateMany({
         where: { id: runId, phase: workingPhase, heartbeatAt: now },
         data: { pagesProcessed: { increment: 1 } },
@@ -81,9 +79,14 @@ export async function continueManualCatalogUpdate(runId: string) {
         console.error("Catalogue analysis refresh failed", error);
       }
     }
-    createdCount = result.createdCount;
-    updatedCount = result.updatedCount;
-    failedCount += result.status === "completed" ? 0 : 1;
+    // Counts are cumulative across slices. Book them once when the source ends.
+    continueSource = result.status === "interrupted" && result.pagesProcessed > 0 &&
+      Date.now() < deadline;
+    if (!continueSource) {
+      createdCount = result.createdCount;
+      updatedCount = result.updatedCount;
+      failedCount += result.status === "completed" && result.stopReason !== "recent_limit" ? 0 : 1;
+    }
   } catch (error) {
     failedCount = 1;
     if (!(error instanceof SynchronizationAlreadyRunningError)) {
@@ -91,8 +94,7 @@ export async function continueManualCatalogUpdate(runId: string) {
     }
   }
 
-  // One attempt per source. Interrupted pages stay available for nightly recovery.
-  completedSources |= 1 << index;
+  if (!continueSource) completedSources |= 1 << index;
   const exhausted = Date.now() >= deadline;
   const allAttempted = completedSources === (1 << importers.length) - 1;
   if (exhausted && !allAttempted) failedCount++;
@@ -106,7 +108,7 @@ export async function continueManualCatalogUpdate(runId: string) {
     const updated = await transaction.importRun.updateMany({
       where: { id: runId, phase: workingPhase, heartbeatAt: now },
       data: {
-        phase: finished ? "completed" : `queued:${nextIndex}:${completedSources}:v2`,
+        phase: finished ? "completed" : `queued:${nextIndex}:${completedSources}:v3`,
         heartbeatAt: new Date(),
         createdCount: { increment: createdCount },
         updatedCount: { increment: updatedCount },
@@ -130,6 +132,6 @@ export async function continueManualCatalogUpdate(runId: string) {
         data: { heartbeatAt: new Date() },
       });
     }
-    return savedListings || finished;
+    return true;
   });
 }

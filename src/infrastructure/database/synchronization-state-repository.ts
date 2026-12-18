@@ -167,11 +167,10 @@ export async function startSynchronizationRun({
   const now = new Date();
 
   const attempt = () => prisma.$transaction(async (transaction) => {
-    // Replace only the coordinator. Individual marketplace locks still protect
-    // writes already in flight. Changing phase fences the old worker's commit.
+    // Repeated clicks join a live coordinator. Only replace stale work.
     if (provider === manualCatalogProvider) {
       const previous = await transaction.synchronizationLock.findUnique({ where: { provider } });
-      if (previous && previous.acquiredAt.getTime() <= now.getTime() - manualSynchronizationCooldownMilliseconds) {
+      if (previous && (previous.heartbeatAt.getTime() < now.getTime() - synchronizationHeartbeatTimeoutMs || previous.acquiredAt.getTime() <= now.getTime() - manualCatalogBudgetMs)) {
         await transaction.importRun.updateMany({
           where: { id: previous.runId, status: "running" },
           data: { status: "interrupted", phase: "interrupted", completedAt: now, stopReason: "superseded" },
@@ -199,9 +198,7 @@ export async function startSynchronizationRun({
                 provider, mode: "incremental",
                 ...(resumeSince && { startedAt: { gte: resumeSince } }),
                 status: { in: ["interrupted", "failed"] },
-                ...(checkpointScope && {
-                  sourceScope: { startsWith: `${checkpointScope}:cutoff=` },
-                }),
+                sourceScope: checkpointScope ? { startsWith: `${checkpointScope}:cutoff=` } : { not: { contains: ":recent:cutoff=" } },
                 OR: [
                   { stopReason: { in: ["stop_requested", "stale_heartbeat"] } },
                   { checkpoints: { some: {} } },
@@ -665,16 +662,16 @@ export async function interruptSynchronizationRun(
   });
 }
 
-export async function getLatestIncrementalCoverage(provider: string) {
+export async function getLatestIncrementalCoverage(provider: string, recent = false) {
   // Completed traversal establishes coverage even when individual source rows
   // fail quality checks. Unfinished work and failed runs cannot advance it.
   return prisma.importRun.findFirst({
     where: {
       provider,
       mode: "incremental",
-      status: { in: ["completed", "completed_with_errors"] },
+      status: recent ? "completed" : { in: ["completed", "completed_with_errors"] },
       checkpoints: { none: { status: { notIn: ["completed", "split"] } } },
-      stopReason: { in: ["covered_previous_sync", "source_exhausted"] },
+      stopReason: { in: recent ? ["recent_covered"] : ["covered_previous_sync", "source_exhausted"] },
     },
     orderBy: { startedAt: "desc" },
     select: { startedAt: true },

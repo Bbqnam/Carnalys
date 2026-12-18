@@ -15,20 +15,6 @@ export const listingSources = {
     },
     requestPolicy: { minimumIntervalMs: 120, maximumAttempts: 7 },
   },
-  bytbil: {
-    key: "bytbil",
-    displayName: "Bytbil",
-    type: "marketplace",
-    logoKey: "bytbil",
-    capabilities: {
-      discovery: "page",
-      details: true,
-      equipment: true,
-      images: true,
-      removalDetection: true,
-    },
-    requestPolicy: { minimumIntervalMs: 700, maximumAttempts: 5 },
-  },
   hedin: {
     key: "hedin",
     displayName: "Hedin",

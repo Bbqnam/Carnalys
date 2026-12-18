@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [blocket, bytbil, hedin, autohero]
+        source: [blocket, hedin, autohero]
     concurrency:
       group: catalogue-source-${{ matrix.source }}
       cancel-in-progress: true

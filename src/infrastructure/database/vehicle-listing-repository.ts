@@ -557,7 +557,7 @@ function mapStoredListing(
       ?.filter(
         (listing) =>
           listing.id !== record.id &&
-          listing.provider !== record.provider,
+          listing.provider in listingSources && listing.provider !== record.provider,
       )
       .map((listing) => ({
         id: listing.id,
@@ -690,7 +690,7 @@ function buildListingWhere(
     // the representative (which may belong to a source they filtered out)
     // would hide real matches.
     ...(filters.sources.length > 0
-      ? { provider: { in: [...filters.sources] } }
+      ? { provider: { in: filters.sources.filter((source) => source in listingSources) } }
       : { isVehicleRepresentative: true }),
     ...(filters.sellerType ? { sellerType: filters.sellerType } : {}),
     ...(Object.keys(priceFilter).length > 0
@@ -727,7 +727,7 @@ function listingOrder(
     case "newest":
       // `listedAt` = source publish time, or first-seen when the source gives
       // none. Ordering on `publishedAt` alone sent every publish-date-less ad
-      // (Hedin, older Bytbil) to the top on a DESC sort's NULLs-first rule.
+      // (Hedin) to the top on a DESC sort's NULLs-first rule.
       return [{ listedAt: "desc" }, { id: "asc" }];
     default:
       // Score sorts are handled by `findScoreSortedListingIds`: driving the
@@ -942,7 +942,7 @@ export function getActiveVehicleListings(
     () => getActiveVehicleListingsUncached(options, revision),
     // The completed sweep is visible in Postgres before Next finishes flushing
     // queued tag invalidations. Its revision also versions the cache key.
-    ["vehicle-listing-catalog-v2-freshness", key, revision],
+    ["vehicle-listing-catalog-v3-active-providers", key, revision],
     // Search results are public and change only when a synchronization writer
     // invalidates this tag. The short TTL also bounds staleness if an external
     // database writer bypasses that application path.
