@@ -1024,6 +1024,7 @@ async function _getListingById(
     prisma.listingRecord.findMany({
       where: {
         status: "active",
+        provider: { in: Object.keys(listingSources) },
         vehicle: {
           is: { make: record.vehicle.make, model: record.vehicle.model },
         },
@@ -1088,7 +1089,7 @@ export async function getListingsByIds(
   if (listingIds.length === 0) return [];
 
   const records = await prisma.listingRecord.findMany({
-    where: { id: { in: [...listingIds] }, status: "active" },
+    where: { id: { in: [...listingIds] }, status: "active", provider: { in: Object.keys(listingSources) } },
     select: storedListingSelect,
   });
   const baseResults = records.map((record) => mapStoredListing(record));
@@ -1114,5 +1115,5 @@ export async function getListingsByIds(
 
 export async function getActiveListingCount(): Promise<number> {
   await initializeDatabase();
-  return prisma.listingRecord.count({ where: { status: "active" } });
+  return prisma.listingRecord.count({ where: { status: "active", provider: { in: Object.keys(listingSources) } } });
 }

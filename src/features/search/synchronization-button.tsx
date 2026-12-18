@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useActionState, useCallback, useEffect, useState } from "react";
 import { synchronizeLatestListings, type ManualSynchronizationState } from "@/app/actions";
-import type { SynchronizationStatus } from "@/application/ingestion/synchronization-status";
+import { manualCatalogBudgetMs, type SynchronizationStatus } from "@/application/ingestion/synchronization-status";
 import type { Locale } from "./copy";
 import { RefreshIcon } from "./icons";
 
@@ -97,7 +97,8 @@ function UpdateAttempt({
     let refreshedRevision = 0;
     let wantedRevision = 0;
     let lastRefresh = 0;
-    let lastProgress = Date.now();
+    const pollingSince = Date.now();
+    let lastProgress = pollingSince;
 
     function finish(status: FinishedUpdate["status"]) {
       setFinishedUpdate({ runId: id, status });
@@ -107,7 +108,7 @@ function UpdateAttempt({
     async function poll() {
       if (document.visibilityState === "hidden") {
         lastProgress = Date.now();
-        timeout = setTimeout(poll, progressPollMilliseconds);
+        timeout = setTimeout(poll, 30_000);
         return;
       }
       controller = new AbortController();
@@ -158,7 +159,8 @@ function UpdateAttempt({
         clearTimeout(requestTimeout);
       }
 
-      timeout = setTimeout(poll, progressPollMilliseconds * Math.max(1, failures));
+      const interval = Date.now() - pollingSince >= foregroundMilliseconds ? 30_000 : progressPollMilliseconds;
+      timeout = setTimeout(poll, interval * Math.max(1, failures));
     }
 
     const limit = setTimeout(() => {
@@ -166,7 +168,7 @@ function UpdateAttempt({
       controller?.abort();
       clearTimeout(timeout);
       finish({ outcome: "background" });
-    }, 130_000);
+    }, manualCatalogBudgetMs + 10_000);
     void poll();
     return () => {
       clearTimeout(limit);
