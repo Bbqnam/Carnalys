@@ -1,0 +1,23 @@
+name: Repair Blocket publication window
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/recover-blocket-window.yml']
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL }}
+      BLOCKET_UNOFFICIAL_API_URL: ${{ secrets.BLOCKET_UNOFFICIAL_API_URL }}
+      REPAIR_FROM: "2026-12-17T12:45:00Z"
+      REPAIR_READ_SINCE: "2026-12-18T07:31:00Z"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx tsx src/scripts/sync-vehicle-listings.ts incremental --source=blocket --repair-recent

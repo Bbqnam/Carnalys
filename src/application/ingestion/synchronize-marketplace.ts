@@ -7,6 +7,7 @@ import { refreshCatalogFacets } from "@/infrastructure/database/catalog-facet-re
 import { refreshStoredListingAnalyses } from "@/infrastructure/database/listing-analysis-repository";
 import {
   existingListingExternalIds,
+  refreshedExternalIds,
   markMissingListingsRemovedSafely,
   refreshAllVehicleRepresentatives,
   upsertNormalizedListings,
@@ -44,6 +45,8 @@ export interface SynchronizationOptions {
   resumeSince?: Date;
   newestPassUntil?: number;
   newestPagesOnly?: boolean;
+  // A bounded repair can start directly in the price ranges below the feed cap.
+  repairWindow?: { since: Date; alreadyReadSince: Date };
   incrementalSliceEndsAt?: number;
   incrementalKnownPageThreshold?: number;
   analysisRefreshLimit?: number;
@@ -80,6 +83,10 @@ async function incrementalCoverageCutoff(
 ) {
   const frozen = Number(run.sourceScope.split(":cutoff=")[1]);
   if (Number.isFinite(frozen) && frozen > 0) return new Date(frozen);
+  if (options.repairWindow) {
+    await freezeIncrementalCutoff(run, options.repairWindow.since);
+    return options.repairWindow.since;
+  }
   const previous = await getLatestIncrementalCoverage(run.provider, options.newestPagesOnly);
   const cutoff = previous
     ? new Date(previous.startedAt.getTime() - 15 * 60_000)
@@ -317,8 +324,16 @@ async function runIncrementalSynchronization(
     if (catchUp && page.currentPage >= page.lastPage &&
         page.totalMatches > importer.maximumResultsPerPartition) {
       if (options.newestPagesOnly) {
-        stopReason = "recent_limit";
-        break;
+        if (importer.provider !== "blocket_unofficial") {
+          stopReason = "recent_limit";
+          break;
+        }
+        await seedPriceRanges(importer, run);
+        if (options.incrementalSliceEndsAt && Date.now() >= options.incrementalSliceEndsAt) {
+          await interruptSynchronizationRun(run, "Continue with the saved price ranges.");
+          return { changedListingIds };
+        }
+        return runReconciliation(importer, run, options, changedListingIds);
       }
       return runReconciliation(importer, run, options);
     }
@@ -347,13 +362,24 @@ async function runIncrementalSynchronization(
   return { changedListingIds } satisfies IncrementalRunResult;
 }
 
+async function seedPriceRanges(importer: MarketplaceImporter, run: SynchronizationRunHandle) {
+  const root = importer.initialReconciliationPartition(10_000_000);
+  const checkpoint = await ensureRootCheckpoint(run, root);
+  if (checkpoint.status === "split") return;
+  await splitCheckpoint(run, checkpoint, [
+    { ...root, priceTo: 149_999, unboundedPriceTo: false },
+    { ...root, priceFrom: 150_000, priceTo: 299_999, unboundedPriceTo: false },
+    { ...root, priceFrom: 300_000, unboundedPriceTo: true },
+  ]);
+}
+
 async function runReconciliation(
   importer: MarketplaceImporter,
   run: SynchronizationRunHandle,
   options: SynchronizationOptions,
+  changedListingIds: string[] = [],
 ) {
   const analysisLimit = positiveInteger(options.analysisRefreshLimit, 250);
-  const changedListingIds: string[] = [];
   const catchUp = run.mode === "incremental" && options.incrementalCatchUp;
   const cutoff = catchUp ? await incrementalCoverageCutoff(run, options) : run.startedAt;
   let activeCheckpoint:
@@ -362,7 +388,7 @@ async function runReconciliation(
 
   try {
     await setSynchronizationPhase(run, run.resumed ? "resuming" : "discovering");
-    if (!run.resumed || catchUp && !await hasSynchronizationCheckpoints(run.id)) {
+    if (!options.newestPagesOnly && (!run.resumed || catchUp && !await hasSynchronizationCheckpoints(run.id))) {
       const maximumPrice = await importer.discoverCurrentMaximumPrice((failure) =>
         recordRequestFailure(run, failure, { phase: "price_discovery", page: 1 }),
       );
@@ -397,8 +423,12 @@ async function runReconciliation(
       const knownIds = catchUp
         ? await existingListingExternalIds(importer.provider, page.listings.map(({ source }) => source.externalId), cutoff)
         : new Set<string>();
+      if (options.newestPagesOnly && page.listings.length > 0 && !partitionedListings.inside.length) {
+        throw new Error("Blocket returned only listings outside the requested price range");
+      }
       const covered = catchUp && pageCoversPreviousUpdate(page.listings, page.rejectedCount, knownIds, cutoff);
-      if (!covered && page.totalMatches > importer.maximumResultsPerPartition) {
+      if (!covered && page.totalMatches > importer.maximumResultsPerPartition &&
+          (!options.newestPagesOnly || page.currentPage >= page.lastPage)) {
         const partitions = importer.splitPartition(partition);
         await splitCheckpoint(run, activeCheckpoint, partitions);
         progress(
@@ -413,10 +443,15 @@ async function runReconciliation(
         continue;
       }
 
-      const writeResult = await upsertNormalizedListings(
-        partitionedListings.inside,
-        new Date(),
-      );
+      // Price ranges revisit the top of the feed. Keep the dates for boundary
+      // checks but avoid writing the same ads a second time.
+      const saved = options.newestPagesOnly
+        ? await refreshedExternalIds(importer.provider, partitionedListings.inside.map(row => row.source.externalId),
+            options.repairWindow?.alreadyReadSince ?? run.startedAt)
+        : new Set<string>();
+      const toSave = partitionedListings.inside.filter(row => !saved.has(row.source.externalId));
+      const writeResult = toSave.length ? await upsertNormalizedListings(toSave, new Date())
+        : { createdCount: 0, updatedCount: 0, unchangedCount: 0, changedListingIds: [] };
       rememberChangedListings(
         changedListingIds,
         writeResult.changedListingIds,
@@ -498,7 +533,7 @@ async function runReconciliation(
           : "completed",
       removedCount,
       failedCount: catchUp ? completion.failedCount : undefined,
-      stopReason: catchUp ? "covered_previous_sync" : completion.cleanupEligible
+      stopReason: options.newestPagesOnly ? "recent_covered" : catchUp ? "covered_previous_sync" : completion.cleanupEligible
         ? "full_traversal_verified"
         : "full_traversal_cleanup_withheld",
     });
@@ -530,6 +565,9 @@ export async function synchronizeMarketplace(
 
   try {
     let incrementalRun: IncrementalRunResult | undefined;
+    if (options.repairWindow && options.newestPagesOnly && importer.provider === "blocket_unofficial") {
+      await seedPriceRanges(importer, run);
+    }
     if (mode === "reconciliation" ||
         options.incrementalCatchUp && await hasSynchronizationCheckpoints(run.id)) {
       incrementalRun = await runReconciliation(importer, run, options);

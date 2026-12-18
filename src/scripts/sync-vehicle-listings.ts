@@ -73,13 +73,22 @@ async function runOnce() {
             : "BLOCKET";
   const maxPagesEnv = `${envPrefix}_INCREMENTAL_MAX_PAGES`;
   const knownPagesEnv = `${envPrefix}_INCREMENTAL_KNOWN_PAGES`;
-  const latestFirst = process.argv.includes("--latest-first");
+  const repair = source === "blocket" && process.argv.includes("--repair-recent");
+  const latestFirst = repair || process.argv.includes("--latest-first");
+  const repairWindow = repair ? {
+    since: new Date(process.env.REPAIR_FROM ?? ""),
+    alreadyReadSince: new Date(process.env.REPAIR_READ_SINCE ?? ""),
+  } : undefined;
+  if (repairWindow && !(repairWindow.since < repairWindow.alreadyReadSince && repairWindow.alreadyReadSince <= new Date())) {
+    throw new Error("Invalid Blocket recovery window");
+  }
   const result = await synchronizeMarketplace(importer, {
     mode,
     resumeOnly,
     newestPagesOnly: latestFirst,
+    repairWindow,
     resumeSince: latestFirst ? new Date() : undefined,
-    incrementalSliceEndsAt: latestFirst ? Date.now() + 22 * 60_000 : process.argv.includes("--bounded-recovery") ? Date.now() + 35 * 60_000 : undefined,
+    incrementalSliceEndsAt: repair ? Date.now() + 50 * 60_000 : latestFirst ? Date.now() + 22 * 60_000 : process.argv.includes("--bounded-recovery") ? Date.now() + 35 * 60_000 : undefined,
     incrementalCatchUp: latestFirst || process.argv.includes("--catch-up"),
     incrementalLookbackHours: environmentInteger(
       "BLOCKET_INCREMENTAL_LOOKBACK_HOURS",

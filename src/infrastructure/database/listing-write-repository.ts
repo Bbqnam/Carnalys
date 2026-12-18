@@ -1047,3 +1047,11 @@ export async function markMissingListingsRemovedSafely(
     return result.count;
   });
 }
+
+export async function refreshedExternalIds(provider: string, ids: string[], since: Date) {
+  const rows = await prisma.listingRecord.findMany({
+    where: { provider, externalId: { in: ids }, status: "active", synchronizedAt: { gte: since } },
+    select: { externalId: true },
+  });
+  return new Set(rows.map(row => row.externalId));
+}
